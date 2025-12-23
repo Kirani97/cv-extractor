@@ -5,7 +5,7 @@ import pandas as pd
 import re
 import os
 
-# Uncomment if Tesseract is not in PATH
+# OPTIONAL: Set tesseract path on Windows
 # pytesseract.pytesseract.tesseract_cmd = r"C:\Program Files\Tesseract-OCR\tesseract.exe"
 
 CV_FOLDER = "cvs"
@@ -15,38 +15,56 @@ phone_pattern = r"(\+?\d{1,3}[\s\-]?)?\(?\d{2,4}\)?[\s\-]?\d{3,4}[\s\-]?\d{3,4}"
 
 def extract_name(text):
     lines = [line.strip() for line in text.split("\n") if line.strip()]
-    for line in lines[:12]:
-        if re.search(email_pattern, line): continue
-        if re.search(r"\d", line): continue
-        if not re.match(r"^[A-Za-z\s]+$", line): continue
-        if not 2 <= len(line.split()) <= 4: continue
+    top_lines = lines[:12]
+
+    for line in top_lines:
+        if re.search(email_pattern, line):
+            continue
+        if re.search(r"\d", line):
+            continue
+        if len(line.split()) < 2 or len(line.split()) > 4:
+            continue
+        if not re.match(r"^[A-Za-z\s]+$", line):
+            continue
+
         return line.title()
+
     return None
 
 def extract_text_from_pdf(path):
+    # Try normal text extraction first
     with pdfplumber.open(path) as pdf:
-        text = "\n".join(page.extract_text() or "" for page in pdf.pages)
+        text = "\n".join(
+            page.extract_text() or "" for page in pdf.pages
+        )
 
+    # If text is too short, assume flattened → OCR
     if len(text.strip()) < 50:
         images = convert_from_path(path, dpi=300)
-        text = "".join(pytesseract.image_to_string(img) for img in images)
+        text = ""
+        for img in images:
+            text += pytesseract.image_to_string(img, lang="eng")
 
     return text
 
-rows = []
+results = []
 
 for file in os.listdir(CV_FOLDER):
     if file.lower().endswith(".pdf"):
-        text = extract_text_from_pdf(os.path.join(CV_FOLDER, file))
-        email = re.search(email_pattern, text)
-        phone = re.search(phone_pattern, text)
+        path = os.path.join(CV_FOLDER, file)
 
-        rows.append({
+        text = extract_text_from_pdf(path)
+
+        email_match = re.search(email_pattern, text)
+        phone_match = re.search(phone_pattern, text)
+
+        results.append({
             "name": extract_name(text),
-            "email": email.group(0) if email else None,
-            "phone": phone.group(0) if phone else None
+            "email": email_match.group(0) if email_match else None,
+            "phone": phone_match.group(0) if phone_match else None
         })
 
-pd.DataFrame(rows).to_excel("extracted_cv_contacts.xlsx", index=False)
+df = pd.DataFrame(results)
+df.to_excel("extracted_cv_contacts.xlsx", index=False)
 
-print("Done. Output saved as extracted_cv_contacts.xlsx")
+print("Extraction complete for BOTH flattened and unflattened PDFs.")
